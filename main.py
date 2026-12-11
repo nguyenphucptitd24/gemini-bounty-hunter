@@ -22,6 +22,24 @@ from worker.pipeline import run_three_model_pipeline
 ROOT = Path(__file__).resolve().parent
 LAST_SCAN_FILE = ROOT / "outputs" / "last_scan.json"
 SANDBOX_DIR = ROOT / "sandbox"
+SOLVED_IDS_FILE = ROOT / "state" / "solved_ids.json"
+
+
+def load_solved_ids() -> set[str]:
+    if not SOLVED_IDS_FILE.exists():
+        return set()
+    try:
+        return set(json.loads(SOLVED_IDS_FILE.read_text(encoding="utf-8")))
+    except Exception:
+        return set()
+
+
+def save_solved_ids(solved_ids: set[str]) -> None:
+    SOLVED_IDS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SOLVED_IDS_FILE.write_text(
+        json.dumps(sorted(solved_ids), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
 
 def load_profile() -> dict[str, Any]:
@@ -233,13 +251,19 @@ def main() -> None:
     print(f"3. Hoàn tất! Xem Top {top_n} kèo ngon nhất tại: {report_path}")
     send_telegram_report(scored, top_n=top_n)
 
-    # Chế độ ban đêm (--overnight): tự giải tối đa max_solve kèo ngon nhất với 1 vòng sửa (siêu tiết kiệm token)
+    # Chế độ ban đêm (--overnight): tự giải tối đa max_solve kèo MỚI có đề đầy đủ (1 vòng sửa để tiết kiệm token)
     if args.overnight:
-        candidates = [b for b in scored[:top_n] if float(b.get("score", 0)) >= args.min_score][: max(args.max_solve, 1)]
+        solved_ids = load_solved_ids()
+        candidates = [
+            b for b in scored
+            if float(b.get("score", 0)) >= args.min_score
+            and b.get("id") not in solved_ids
+            and len((b.get("description") or "").strip()) >= 80
+        ][: max(args.max_solve, 1)]
         if not candidates:
-            print(f"   [Overnight] Không có kèo nào >= {args.min_score}/10 để tự giải đêm nay.")
+            print(f"   [Overnight] Không có kèo MỚI nào đủ đề bài & điểm >= {args.min_score}/10 -> dừng sớm để tiết kiệm token.")
             return
-        print(f"\n4. [Overnight] Tự động giải {len(candidates)} kèo ngon nhất (1 vòng sửa để tiết kiệm token)...")
+        print(f"\n4. [Overnight] Tự động giải {len(candidates)} kèo MỚI ngon nhất (1 vòng sửa để tiết kiệm token)...")
         for bounty in candidates:
             try:
                 work_dir = run_three_model_pipeline(
@@ -248,6 +272,8 @@ def main() -> None:
                     sandbox_root=SANDBOX_DIR,
                     max_edit_rounds=1,
                 )
+                solved_ids.add(str(bounty.get("id", "")))
+                save_solved_ids(solved_ids)
                 caption = (
                     f"🌙 Đã tự giải xong lúc bạn ngủ!\n"
                     f"📌 {bounty.get('title')}\n"
