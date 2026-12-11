@@ -1,0 +1,30 @@
+# Cấu hình chọn model cho từng vai trò (đổi model tại đây, không cần sửa code)
+# Hỗ trợ 2 kênh:
+#   - provider: "gemini"     -> Dùng Google AI Studio (GEMINI_API_KEY - có gói miễn phí)
+#   - provider: "openrouter" -> Dùng OpenRouter (OPENROUTER_API_KEY - gọi được Claude, GPT, DeepSeek...)
+
+roles:
+  # Giai đoạn 1: Radar quét & chấm điểm hàng ngày (dùng model nhanh, miễn phí/siêu rẻ)
+  scorer:
+    provider: "gemini"
+    model: "gemini-3.5-flash-lite"
+    temperature: 0.2
+
+  # Giai đoạn 2 - Model 1: Tạo bản nháp đầu tiên (mạnh ngữ cảnh dài & nghiên cứu)
+  generator:
+    provider: "gemini"
+    model: "gemini-3.5-pro"
+    temperature: 0.4
+
+  # Giai đoạn 2 - Model 2: Chỉnh sửa code sạch / văn phong tự nhiên (chống AI slop)
+  editor:
+    provider: "openrouter"
+    model: "anthropic/claude-sonnet-4"
+    temperature: 0.3
+
+  # Giai đoạn 2 - Model 3: Giám khảo độc lập chấm điểm 1-10 & phản biện
+  judge:
+    provider: "openrouter"
+    model: "openai/gpt-4o"
+    # Gợi ý siêu rẻ thay thế: "deepseek/deepseek-chat"
+    temperature: 0.1

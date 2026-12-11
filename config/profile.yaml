@@ -1,0 +1,29 @@
+# Hồ sơ cá nhân hóa cho hệ thống Bounty Hunter
+# Bạn có thể chỉnh sửa thoải mái để AI lọc kèo sát với bản thân nhất.
+
+user_profile:
+  experience_level: "beginner"   # beginner | intermediate | advanced
+  languages:
+    - "Vietnamese (native)"
+    - "English (can use AI to write & review)"
+  preferred_categories:
+    - "Documentation / Tutorial / Guide"
+    - "Research / Content / Technical Writing"
+    - "Small Python Script / Good First Issue"
+    - "UI / Design / Testing / Bug Report"
+  avoid_categories:
+    - "Enterprise Rust / C++ kernel"
+    - "Complex Smart Contract Core Protocol"
+    - "Tasks requiring KYC or video interview"
+
+filters:
+  min_reward_usd: 15             # Chỉ quan tâm kèo >= $15 (nếu có ghi thưởng)
+  max_existing_comments: 15      # Tránh issue đã có quá nhiều người tranh
+  max_bounties_to_score: 15      # Giới hạn số kèo đưa cho AI chấm mỗi lần chạy
+  top_n_report: 5                # Số kèo tốt nhất xuất ra báo cáo hàng ngày
+
+guardrails:
+  max_cost_per_bounty_usd: 0.50  # Trần chi phí API cứng cho mỗi bounty
+  max_edit_rounds: 2             # Giới hạn tối đa 2 vòng lặp Tạo -> Sửa -> Duyệt
+  require_human_approval: true   # Bắt buộc bạn duyệt trước khi nộp
+  disclose_ai_if_required: true  # Tuân thủ quy định khai báo AI của dự án

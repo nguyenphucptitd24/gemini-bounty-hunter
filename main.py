@@ -1,0 +1,228 @@
+"""Điểm chạy chính của Gemini Bounty Hunter (Giai đoạn 1 Radar + Giai đoạn 2 3-Model + Giai đoạn 3 Tự động & Dọn rác)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+from dotenv import load_dotenv
+
+from analyzer.gemini_scorer import score_bounties
+from core.llm_router import LLMRouter
+from core.notifier import send_telegram_report
+from scanners.github_scanner import fetch_github_bounties
+from scanners.superteam_scanner import fetch_superteam_bounties
+from worker.pipeline import run_three_model_pipeline
+
+ROOT = Path(__file__).resolve().parent
+LAST_SCAN_FILE = ROOT / "outputs" / "last_scan.json"
+SANDBOX_DIR = ROOT / "sandbox"
+
+
+def load_profile() -> dict[str, Any]:
+    with (ROOT / "config" / "profile.yaml").open("r", encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def save_last_scan(items: list[dict[str, Any]]) -> None:
+    LAST_SCAN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    LAST_SCAN_FILE.write_text(
+        json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def prune_sandbox(keep_latest: int = 5) -> int:
+    """Xóa các thư mục bounty cũ trong sandbox/, chỉ giữ lại `keep_latest` thư mục mới nhất."""
+    if not SANDBOX_DIR.exists():
+        return 0
+    folders = [p for p in SANDBOX_DIR.iterdir() if p.is_dir()]
+    folders.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    to_remove = folders[keep_latest:] if keep_latest > 0 else folders
+    for folder in to_remove:
+        shutil.rmtree(folder, ignore_errors=True)
+    return len(to_remove)
+
+
+def write_report(items: list[dict[str, Any]], ai_scored: bool, top_n: int) -> Path:
+    out_dir = ROOT / "outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report_path = out_dir / "daily_report.md"
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [
+        f"# Báo cáo Bounty Hàng ngày ({now_str})",
+        "",
+        f"- **Chế độ**: {'Đã chấm điểm bằng Gemini Flash' if ai_scored else 'Quét thô (--no-ai)'}",
+        f"- **Tổng số kèo hiển thị**: {min(len(items), top_n)} / {len(items)}",
+        "- **Giải tự động bằng 3 Model**: Chạy `python main.py --solve <số_thứ_tự>` (ví dụ: `python main.py --solve 1`)",
+        "- **Dọn sạch sandbox**: Chạy `python main.py --clean` (hoặc `--clean --keep 2`)",
+        "",
+        "---",
+        "",
+    ]
+
+    if not items:
+        lines.append("Không tìm thấy bounty nào phù hợp trong lần quét này.")
+    else:
+        for idx, b in enumerate(items[:top_n], start=1):
+            score_str = f" — **Điểm: {b.get('score', '?')}/10**" if ai_scored else ""
+            lines.append(f"## {idx}. [{b['title']}]({b['url']}){score_str}")
+            lines.append(f"- **Nguồn**: {b['source']} (`{b['repo_or_sponsor']}`)")
+            lines.append(f"- **Phần thưởng**: {b['reward']}")
+            lines.append(f"- **Lượt tương tác/nộp**: {b['comments_or_submissions']}")
+            if ai_scored:
+                lines.append(
+                    f"- **Cạnh tranh**: {b.get('competition', 'N/A')} | **Chính sách AI**: {b.get('ai_policy_note', 'N/A')}"
+                )
+                lines.append(f"- **Tóm tắt**: {b.get('summary_vi', '')}")
+                lines.append(f"- **Lý do**: {b.get('reason_vi', '')}")
+                lines.append(f"- **Gợi ý cách làm**: {b.get('action_hint_vi', '')}")
+            lines.append("")
+
+    report_path.write_text("\n".join(lines), encoding="utf-8")
+    return report_path
+
+
+def main() -> None:
+    load_dotenv(ROOT / ".env")
+
+    parser = argparse.ArgumentParser(description="Gemini Bounty Hunter (Radar + 3-Model + Auto Daily)")
+    parser.add_argument(
+        "--no-ai",
+        action="store_true",
+        help="Chỉ quét danh sách bounty thô mà chưa gọi Gemini chấm điểm.",
+    )
+    parser.add_argument(
+        "--solve",
+        type=int,
+        default=0,
+        help="Số thứ tự kèo trong daily_report.md muốn giải bằng Pipeline 3 Model (ví dụ: --solve 1).",
+    )
+    parser.add_argument(
+        "--solve-all",
+        action="store_true",
+        help="Tự động giải lần lượt tất cả các kèo đạt điểm >= --min-score trong lần quét gần nhất.",
+    )
+    parser.add_argument(
+        "--min-score",
+        type=float,
+        default=7.0,
+        help="Điểm tối thiểu để --solve-all giải (mặc định 7.0; đặt 0 để giải tất cả).",
+    )
+    parser.add_argument(
+        "--clean",
+        action="store_true",
+        help="Dọn dẹp các thư mục sản phẩm cũ trong sandbox/ để tránh chật máy.",
+    )
+    parser.add_argument(
+        "--keep",
+        type=int,
+        default=0,
+        help="Số thư mục mới nhất giữ lại khi chạy --clean (mặc định 0 = dọn sạch).",
+    )
+    args = parser.parse_args()
+
+    # Chế độ dọn rác sandbox
+    if args.clean:
+        removed = prune_sandbox(keep_latest=max(args.keep, 0))
+        print(f"Đã dọn sạch {removed} thư mục cũ trong sandbox/ (giữ lại {max(args.keep, 0)} thư mục mới nhất).")
+        return
+
+    profile = load_profile()
+    router = LLMRouter(ROOT)
+
+    # Chế độ Giai đoạn 2: Giải kèo đã chọn bằng 3 Model (Tạo -> Sửa -> Duyệt)
+    if args.solve > 0:
+        if not LAST_SCAN_FILE.exists():
+            print("Chưa có dữ liệu quét gần nhất. Hãy chạy `python main.py` trước rồi mới dùng `--solve`.")
+            return
+        items = json.loads(LAST_SCAN_FILE.read_text(encoding="utf-8"))
+        idx = args.solve - 1
+        if idx < 0 or idx >= len(items):
+            print(f"Số thứ tự không hợp lệ. Vui lòng chọn từ 1 đến {len(items)}.")
+            return
+
+        max_rounds = int(profile.get("guardrails", {}).get("max_edit_rounds", 2))
+        work_dir = run_three_model_pipeline(
+            router=router,
+            bounty=items[idx],
+            sandbox_root=SANDBOX_DIR,
+            max_edit_rounds=max_rounds,
+        )
+        # Tự động giữ tối đa 5 thư mục mới nhất trong sandbox để không bao giờ chật máy
+        auto_removed = prune_sandbox(keep_latest=5)
+        if auto_removed:
+            print(f"   [Auto-Clean] Đã tự động xóa {auto_removed} thư mục sandbox cũ (chỉ giữ 5 kèo gần nhất).")
+        print(f"\nHoàn tất 3 Model! Mở xem tóm tắt duyệt bài tại: {work_dir / 'REVIEW_SUMMARY_VI.md'}")
+        print(f"Thành phẩm cuối cùng nằm tại: {work_dir / 'FINAL_SUBMISSION.md'}")
+        return
+
+    # Chế độ giải hàng loạt tất cả kèo đạt điểm >= --min-score
+    if args.solve_all:
+        if not LAST_SCAN_FILE.exists():
+            print("Chưa có dữ liệu quét gần nhất. Hãy chạy `python main.py` trước rồi mới dùng `--solve-all`.")
+            return
+        items = json.loads(LAST_SCAN_FILE.read_text(encoding="utf-8"))
+        top_n = int(profile.get("filters", {}).get("top_n_report", 5))
+        candidates = [
+            b for b in items[:top_n]
+            if float(b.get("score", 10)) >= args.min_score
+        ]
+        if not candidates:
+            print(f"Không có kèo nào đạt điểm >= {args.min_score}/10 trong Top {top_n}.")
+            return
+
+        max_rounds = int(profile.get("guardrails", {}).get("max_edit_rounds", 2))
+        print(f"Bắt đầu tự động giải {len(candidates)} kèo (điểm >= {args.min_score}/10)...")
+        solved_dirs: list[Path] = []
+        for idx, bounty in enumerate(candidates, start=1):
+            print(f"\n--- [{idx}/{len(candidates)}] ---")
+            try:
+                work_dir = run_three_model_pipeline(
+                    router=router,
+                    bounty=bounty,
+                    sandbox_root=SANDBOX_DIR,
+                    max_edit_rounds=max_rounds,
+                )
+                solved_dirs.append(work_dir)
+            except Exception as exc:
+                print(f"   [Lỗi] Bỏ qua kèo '{bounty.get('title')}': {exc}")
+
+        prune_sandbox(keep_latest=max(5, len(solved_dirs)))
+        print(f"\nHoàn tất giải hàng loạt {len(solved_dirs)}/{len(candidates)} kèo! Xem kết quả trong thư mục sandbox/.")
+        return
+
+    # Chế độ Giai đoạn 1 + 3: Quét, Chấm điểm & Gửi thông báo Telegram
+    filters = profile.get("filters", {})
+    max_comments = int(filters.get("max_existing_comments", 15))
+    max_to_score = int(filters.get("max_bounties_to_score", 15))
+    top_n = int(filters.get("top_n_report", 5))
+
+    print("1. Đang quét bounty từ GitHub & Superteam Earn...")
+    gh_bounties = fetch_github_bounties(limit=max_to_score // 2 + 2, max_comments=max_comments)
+    st_bounties = fetch_superteam_bounties(limit=max_to_score // 2 + 2)
+    all_bounties = (st_bounties + gh_bounties)[:max_to_score]
+    print(f"   -> Tìm thấy {len(st_bounties)} kèo Superteam Earn và {len(gh_bounties)} kèo GitHub.")
+
+    if args.no_ai:
+        save_last_scan(all_bounties)
+        report_path = write_report(all_bounties, ai_scored=False, top_n=top_n)
+        print(f"2. Đã xuất báo cáo thô tại: {report_path}")
+        return
+
+    print("2. Đang gửi cho Gemini Flash chấm điểm theo hồ sơ cá nhân...")
+    scored = score_bounties(router, all_bounties, profile)
+    save_last_scan(scored)
+    report_path = write_report(scored, ai_scored=True, top_n=top_n)
+    print(f"3. Hoàn tất! Xem Top {top_n} kèo ngon nhất tại: {report_path}")
+    send_telegram_report(scored, top_n=top_n)
+    print("   -> Để giải tự động kèo số 1 bằng 3 Model, chạy: python main.py --solve 1")
+
+
+if __name__ == "__main__":
+    main()

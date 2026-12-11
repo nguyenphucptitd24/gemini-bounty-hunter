@@ -1,0 +1,10 @@
+# Bảo mật: TUYỆT ĐỐI không đẩy file chứa API Key lên GitHub
+.env
+
+# Thư mục tạm & cache
+__pycache__/
+*.pyc
+.pytest_cache/
+sandbox/
+outputs/
+*.log

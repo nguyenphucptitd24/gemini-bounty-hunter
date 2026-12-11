@@ -1,0 +1,31 @@
+name: Daily Gemini Bounty Hunter
+
+on:
+  schedule:
+    # Chạy tự động mỗi ngày lúc 01:00 UTC = 08:00 sáng giờ Việt Nam (UTC+7)
+    - cron: "0 1 * * *"
+  # Cho phép bấm nút "Run workflow" chạy thử ngay bất cứ lúc nào
+  workflow_dispatch:
+
+jobs:
+  scan-and-notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Radar & Send Telegram Report
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python main.py
