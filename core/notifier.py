@@ -55,3 +55,27 @@ def send_telegram_report(items: list[dict[str, Any]], top_n: int = 5) -> bool:
     except Exception as exc:
         print(f"   [Telegram] Lỗi khi gửi thông báo: {exc}")
         return False
+
+
+def send_telegram_file(file_path: str, caption: str = "") -> bool:
+    """Gửi đính kèm file thành phẩm (FINAL_SUBMISSION.md / REVIEW_SUMMARY_VI.md) về Telegram."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id or token == "your_telegram_bot_token_here":
+        return False
+
+    api_url = f"https://api.telegram.org/bot{token}/sendDocument"
+    try:
+        with open(file_path, "rb") as f:
+            resp = requests.post(
+                api_url,
+                data={"chat_id": chat_id, "caption": caption[:1000]},
+                files={"document": f},
+                timeout=20,
+            )
+        resp.raise_for_status()
+        print(f"   [Telegram] Đã gửi file đính kèm {file_path} về Telegram!")
+        return True
+    except Exception as exc:
+        print(f"   [Telegram] Lỗi khi gửi file: {exc}")
+        return False

@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 
 from analyzer.gemini_scorer import score_bounties
 from core.llm_router import LLMRouter
-from core.notifier import send_telegram_report
+from core.notifier import send_telegram_file, send_telegram_report
 from scanners.github_scanner import fetch_github_bounties
 from scanners.superteam_scanner import fetch_superteam_bounties
 from worker.pipeline import run_three_model_pipeline
@@ -112,7 +112,18 @@ def main() -> None:
         "--min-score",
         type=float,
         default=7.0,
-        help="Điểm tối thiểu để --solve-all giải (mặc định 7.0; đặt 0 để giải tất cả).",
+        help="Điểm tối thiểu để --solve-all / --overnight giải (mặc định 7.0).",
+    )
+    parser.add_argument(
+        "--overnight",
+        action="store_true",
+        help="Chế độ chạy ban đêm tiết kiệm token: Quét -> Chấm điểm -> Tự giải tối đa --max-solve kèo ngon nhất -> Gửi file về Telegram.",
+    )
+    parser.add_argument(
+        "--max-solve",
+        type=int,
+        default=1,
+        help="Số kèo tối đa tự giải trong chế độ --overnight để tiết kiệm token (mặc định 1).",
     )
     parser.add_argument(
         "--clean",
@@ -221,6 +232,36 @@ def main() -> None:
     report_path = write_report(scored, ai_scored=True, top_n=top_n)
     print(f"3. Hoàn tất! Xem Top {top_n} kèo ngon nhất tại: {report_path}")
     send_telegram_report(scored, top_n=top_n)
+
+    # Chế độ ban đêm (--overnight): tự giải tối đa max_solve kèo ngon nhất với 1 vòng sửa (siêu tiết kiệm token)
+    if args.overnight:
+        candidates = [b for b in scored[:top_n] if float(b.get("score", 0)) >= args.min_score][: max(args.max_solve, 1)]
+        if not candidates:
+            print(f"   [Overnight] Không có kèo nào >= {args.min_score}/10 để tự giải đêm nay.")
+            return
+        print(f"\n4. [Overnight] Tự động giải {len(candidates)} kèo ngon nhất (1 vòng sửa để tiết kiệm token)...")
+        for bounty in candidates:
+            try:
+                work_dir = run_three_model_pipeline(
+                    router=router,
+                    bounty=bounty,
+                    sandbox_root=SANDBOX_DIR,
+                    max_edit_rounds=1,
+                )
+                caption = (
+                    f"🌙 Đã tự giải xong lúc bạn ngủ!\n"
+                    f"📌 {bounty.get('title')}\n"
+                    f"💰 {bounty.get('reward')}\n"
+                    f"🔗 {bounty.get('url')}\n"
+                    f"👉 Xem file đính kèm, kiểm tra 30 giây rồi nộp!"
+                )
+                send_telegram_file(str(work_dir / "FINAL_SUBMISSION.md"), caption=caption)
+                send_telegram_file(str(work_dir / "REVIEW_SUMMARY_VI.md"), caption="📋 Tóm tắt điểm Giám khảo (tiếng Việt)")
+            except Exception as exc:
+                print(f"   [Overnight] Lỗi khi giải '{bounty.get('title')}': {exc}")
+        prune_sandbox(keep_latest=5)
+        return
+
     print("   -> Để giải tự động kèo số 1 bằng 3 Model, chạy: python main.py --solve 1")
 
 
