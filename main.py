@@ -291,12 +291,22 @@ def main() -> None:
             print("   [24/7] Top 5 không đổi so với lần trước -> không spam Telegram.")
 
         solved_ids = load_solved_ids()
-        candidates = [
+        allowed_repos = {r.strip().lower() for r in profile.get("auto_pr", {}).get("allowed_repos", [])}
+        raw_candidates = [
             b for b in scored
             if float(b.get("score", 0)) >= args.min_score
             and b.get("id") not in solved_ids
             and len((b.get("description") or "").strip()) >= 80
-        ][: max(args.max_solve, 1)]
+        ]
+        # Ưu tiên giải & tự mở PR các kèo thuộc repo uy tín (allowed_repos) trước
+        raw_candidates.sort(
+            key=lambda b: (
+                (b.get("repo_or_sponsor") or "").strip().lower() in allowed_repos,
+                float(b.get("score", 0)),
+            ),
+            reverse=True,
+        )
+        candidates = raw_candidates[: max(args.max_solve, 1)]
         if not candidates:
             print(f"   [Overnight] Không có kèo MỚI nào đủ đề bài & điểm >= {args.min_score}/10 -> dừng sớm để tiết kiệm token.")
             return
