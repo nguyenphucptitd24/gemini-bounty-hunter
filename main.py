@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from analyzer.gemini_scorer import score_bounties
 from core.llm_router import LLMRouter
 from core.notifier import send_telegram_file, send_telegram_report
-from scanners.github_scanner import fetch_github_bounties
+from scanners.github_scanner import fetch_github_bounties, fetch_repo_bounties
 from scanners.superteam_scanner import fetch_superteam_bounties
 from worker.auto_pr import try_auto_submit_pr
 from worker.pipeline import run_three_model_pipeline
@@ -242,11 +242,24 @@ def main() -> None:
     max_to_score = int(filters.get("max_bounties_to_score", 15))
     top_n = int(filters.get("top_n_report", 5))
 
-    print("1. Đang quét bounty từ GitHub & Superteam Earn...")
+    print("1. Đang quét bounty từ các repo mục tiêu, GitHub & Superteam Earn...")
+    repo_bounties: list[dict[str, Any]] = []
+    for repo_full in profile.get("auto_pr", {}).get("allowed_repos", []):
+        repo_bounties.extend(fetch_repo_bounties(repo_full, limit=12, max_comments=25))
+
     gh_bounties = fetch_github_bounties(limit=max_to_score // 2 + 2, max_comments=max_comments)
     st_bounties = fetch_superteam_bounties(limit=max_to_score // 2 + 2)
-    all_bounties = (st_bounties + gh_bounties)[:max_to_score]
-    print(f"   -> Tìm thấy {len(st_bounties)} kèo Superteam Earn và {len(gh_bounties)} kèo GitHub.")
+
+    # Gộp & khử trùng theo id (ưu tiên repo mục tiêu auto_pr lên đầu để không bỏ sót kèo SOL)
+    seen_ids: set[str] = set()
+    all_bounties: list[dict[str, Any]] = []
+    for b in repo_bounties + st_bounties + gh_bounties:
+        bid = str(b.get("id", ""))
+        if bid and bid not in seen_ids:
+            seen_ids.add(bid)
+            all_bounties.append(b)
+    all_bounties = all_bounties[:max_to_score]
+    print(f"   -> Tìm thấy {len(repo_bounties)} kèo repo mục tiêu, {len(st_bounties)} Superteam Earn và {len(gh_bounties)} GitHub.")
 
     if args.no_ai:
         save_last_scan(all_bounties)

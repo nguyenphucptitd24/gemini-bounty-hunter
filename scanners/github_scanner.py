@@ -16,6 +16,56 @@ def _extract_reward(text: str) -> str:
     return match.group(1).strip() if match else "Chưa ghi rõ"
 
 
+def fetch_repo_bounties(repo_full: str, limit: int = 15, max_comments: int = 25) -> list[dict[str, Any]]:
+    """Quét trực tiếp toàn bộ issue đang mở trên 1 repo bounty cụ thể (ví dụ incidere/solana-agent-bounties)."""
+    url = f"https://api.github.com/repos/{repo_full}/issues"
+    params = {"state": "open", "per_page": min(limit, 30), "sort": "updated", "direction": "desc"}
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "Gemini-Bounty-Hunter/0.1",
+    }
+    token = (os.getenv("GH_PAT") or os.getenv("GITHUB_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    try:
+        resp = requests.get(url, params=params, headers=headers, timeout=15)
+        resp.raise_for_status()
+        items = resp.json()
+    except Exception as exc:
+        print(f"[GitHub Repo Scanner] Lỗi quét {repo_full}: {exc}")
+        return []
+
+    results: list[dict[str, Any]] = []
+    for item in items:
+        if "pull_request" in item:
+            continue
+        comments = int(item.get("comments", 0))
+        if comments > max_comments:
+            continue
+        title = (item.get("title") or "").strip()
+        body = (item.get("body") or "").strip()
+        labels = [lb.get("name", "") for lb in item.get("labels", [])]
+        reward_hint = _extract_reward(f"{title} {' '.join(labels)} {body[:400]}")
+        results.append(
+            {
+                "source": "GitHub",
+                "id": f"gh-{item.get('id')}",
+                "title": title,
+                "repo_or_sponsor": repo_full,
+                "url": item.get("html_url", ""),
+                "reward": reward_hint,
+                "comments_or_submissions": comments,
+                "labels": labels,
+                "updated_at": item.get("updated_at", ""),
+                "description": body,
+            }
+        )
+        if len(results) >= limit:
+            break
+    return results
+
+
 def fetch_github_bounties(limit: int = 10, max_comments: int = 15) -> list[dict[str, Any]]:
     """Lấy danh sách issue GitHub có nhãn bounty đang mở (dùng GitHub Search API miễn phí)."""
     url = "https://api.github.com/search/issues"
