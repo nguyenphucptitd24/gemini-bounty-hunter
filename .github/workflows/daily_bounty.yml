@@ -34,7 +34,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_PAT: ${{ secrets.GH_PAT }}
-        run: python main.py --overnight --max-solve 1 --min-score 7.0
+        run: python main.py --overnight --max-solve 1 --min-score 3.0
 
       - name: Save state to prevent duplicate solving & Telegram spam
         run: |

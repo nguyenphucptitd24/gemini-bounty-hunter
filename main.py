@@ -25,6 +25,13 @@ LAST_SCAN_FILE = ROOT / "outputs" / "last_scan.json"
 SANDBOX_DIR = ROOT / "sandbox"
 SOLVED_IDS_FILE = ROOT / "state" / "solved_ids.json"
 LAST_NOTIFIED_FILE = ROOT / "state" / "last_top_ids.json"
+EVAL_HISTORY_FILE = ROOT / "state" / "eval_history.jsonl"
+
+
+def append_eval_history(entry: dict[str, Any]) -> None:
+    EVAL_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with EVAL_HISTORY_FILE.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def load_json_set(path: Path) -> set[str]:
@@ -307,6 +314,28 @@ def main() -> None:
 
                 # Thử tự động mở PR nếu là kèo GitHub thuộc whitelist & đạt >= 9/10 + sạch cú pháp
                 pr_url = try_auto_submit_pr(bounty, work_dir, profile)
+
+                # Ghi lịch sử kết quả để làm dữ liệu cho AI Evaluator ở bước tiếp theo
+                judge_files = sorted(work_dir.glob("judge_round_*.json"))
+                judge_score = 0.0
+                if judge_files:
+                    try:
+                        judge_score = float(json.loads(judge_files[-1].read_text(encoding="utf-8")).get("score", 0.0))
+                    except Exception:
+                        pass
+                append_eval_history(
+                    {
+                        "timestamp": datetime.now().isoformat(timespec="seconds"),
+                        "id": bounty.get("id"),
+                        "title": bounty.get("title"),
+                        "repo": bounty.get("repo_or_sponsor"),
+                        "reward": bounty.get("reward"),
+                        "radar_score": bounty.get("score"),
+                        "judge_score": judge_score,
+                        "auto_pr_submitted": bool(pr_url),
+                        "pr_url": pr_url or "",
+                    }
+                )
                 if pr_url:
                     caption = (
                         f"🚀 ĐÃ TỰ GIẢI, TỰ DUYỆT & TỰ NỘP PR THÀNH CÔNG!\n"
