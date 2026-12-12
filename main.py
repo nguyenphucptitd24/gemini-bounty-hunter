@@ -12,6 +12,12 @@ from typing import Any
 import yaml
 from dotenv import load_dotenv
 
+from analyzer.ai_evaluator import (
+    apply_evaluator_model,
+    build_experience_context,
+    load_weights,
+    train_and_save_weights,
+)
 from analyzer.gemini_scorer import score_bounties
 from core.llm_router import LLMRouter
 from core.notifier import send_telegram_file, send_telegram_report
@@ -26,6 +32,7 @@ SANDBOX_DIR = ROOT / "sandbox"
 SOLVED_IDS_FILE = ROOT / "state" / "solved_ids.json"
 LAST_NOTIFIED_FILE = ROOT / "state" / "last_top_ids.json"
 EVAL_HISTORY_FILE = ROOT / "state" / "eval_history.jsonl"
+EVALUATOR_WEIGHTS_FILE = ROOT / "state" / "evaluator_weights.json"
 
 
 def append_eval_history(entry: dict[str, Any]) -> None:
@@ -166,6 +173,11 @@ def main() -> None:
         help="Dọn dẹp các thư mục sản phẩm cũ trong sandbox/ để tránh chật máy.",
     )
     parser.add_argument(
+        "--train-eval",
+        action="store_true",
+        help="Huấn luyện / cập nhật trọng số mô hình AI Evaluator từ state/eval_history.jsonl.",
+    )
+    parser.add_argument(
         "--keep",
         type=int,
         default=0,
@@ -180,6 +192,15 @@ def main() -> None:
         return
 
     profile = load_profile()
+    allowed_repos = {r.strip().lower() for r in profile.get("auto_pr", {}).get("allowed_repos", [])}
+
+    # Chế độ huấn luyện / xem mô hình AI Evaluator
+    if args.train_eval:
+        model_state = train_and_save_weights(EVAL_HISTORY_FILE, EVALUATOR_WEIGHTS_FILE, allowed_repos)
+        print(f"Đã huấn luyện AI Evaluator từ {model_state['samples_trained']} mẫu thực tế -> {EVALUATOR_WEIGHTS_FILE}")
+        print("Điểm tin cậy theo repo:", json.dumps(model_state["repo_scores"], ensure_ascii=False, indent=2))
+        return
+
     router = LLMRouter(ROOT)
 
     # Chế độ Giai đoạn 2: Giải kèo đã chọn bằng 3 Model (Tạo -> Sửa -> Duyệt)
@@ -274,8 +295,11 @@ def main() -> None:
         print(f"2. Đã xuất báo cáo thô tại: {report_path}")
         return
 
-    print("2. Đang gửi cho Gemini Flash chấm điểm theo hồ sơ cá nhân...")
-    scored = score_bounties(router, all_bounties, profile)
+    print("2. Đang chấm điểm bằng Gemini Flash + Mô hình AI Evaluator tự học...")
+    exp_context = build_experience_context(EVAL_HISTORY_FILE)
+    raw_scored = score_bounties(router, all_bounties, profile, experience_context=exp_context)
+    weights = load_weights(EVALUATOR_WEIGHTS_FILE, EVAL_HISTORY_FILE, allowed_repos)
+    scored = apply_evaluator_model(raw_scored, weights, allowed_repos)
     save_last_scan(scored)
     report_path = write_report(scored, ai_scored=True, top_n=top_n)
     print(f"3. Hoàn tất! Xem Top {top_n} kèo ngon nhất tại: {report_path}")
@@ -346,6 +370,8 @@ def main() -> None:
                         "pr_url": pr_url or "",
                     }
                 )
+                # Tự học: cập nhật lại trọng số AI Evaluator ngay sau mỗi kèo vừa giải
+                train_and_save_weights(EVAL_HISTORY_FILE, EVALUATOR_WEIGHTS_FILE, allowed_repos)
                 if pr_url:
                     caption = (
                         f"🚀 ĐÃ TỰ GIẢI, TỰ DUYỆT & TỰ NỘP PR THÀNH CÔNG!\n"

@@ -30,6 +30,7 @@ def score_bounties(
     router: LLMRouter,
     bounties: list[dict[str, Any]],
     profile: dict[str, Any],
+    experience_context: str = "",
 ) -> list[dict[str, Any]]:
     """Chấm điểm hàng loạt bounty trong 1 lần gọi để tiết kiệm tối đa quota API."""
     if not bounties:
@@ -49,9 +50,9 @@ def score_bounties(
         for b in bounties
     ]
 
+    exp_block = f"\n\n{experience_context}\n" if experience_context else ""
     prompt = f"""Hồ sơ người dùng:
-{json.dumps(profile.get("user_profile", {}), ensure_ascii=False, indent=2)}
-
+{json.dumps(profile.get("user_profile", {}), ensure_ascii=False, indent=2)}{exp_block}
 Danh sách bounty cần chấm điểm:
 {json.dumps(compact_bounties, ensure_ascii=False, indent=2)}
 

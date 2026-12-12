@@ -8,7 +8,10 @@ from typing import Any
 
 import requests
 
-REWARD_PATTERN = re.compile(r"(\$\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*\s?(?:USD|USDC|USDT))", re.IGNORECASE)
+REWARD_PATTERN = re.compile(
+    r"(\$\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:USD|USDC|USDT|SOL|ETH))",
+    re.IGNORECASE,
+)
 
 
 def _extract_reward(text: str) -> str:
