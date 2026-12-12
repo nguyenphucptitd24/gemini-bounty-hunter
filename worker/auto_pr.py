@@ -12,7 +12,23 @@ from typing import Any
 import requests
 
 CODE_BLOCK_RE = re.compile(r"```([a-zA-Z0-9_-]*)\r?\n(.*?)\r?\n```", re.DOTALL)
-FILENAME_RE = re.compile(r"([a-zA-Z0-9_.-]+\.(?:py|html|js|ts|mjs|json|jsonl))")
+FILENAME_RE = re.compile(r"([a-zA-Z0-9_.-]+\.(?:py|html|js|ts|mjs|rs|go|json|jsonl))")
+
+LANG_EXT_MAP = {
+    "python": ".py",
+    "py": ".py",
+    "typescript": ".ts",
+    "ts": ".ts",
+    "javascript": ".js",
+    "js": ".js",
+    "mjs": ".mjs",
+    "html": ".html",
+    "htm": ".html",
+    "rust": ".rs",
+    "rs": ".rs",
+    "go": ".go",
+    "golang": ".go",
+}
 
 
 def _get_latest_judge_score(work_dir: Path) -> float:
@@ -27,9 +43,9 @@ def _get_latest_judge_score(work_dir: Path) -> float:
 
 
 def _extract_files_from_markdown(md_text: str) -> dict[str, str]:
-    """Tách các file code (.py, .html, .js...) từ FINAL_SUBMISSION.md."""
+    """Tách các file code (.py, .ts, .js, .html, .rs, .go...) từ FINAL_SUBMISSION.md."""
     files: dict[str, str] = {}
-    py_counter = 1
+    counters: dict[str, int] = {}
 
     for lang, body in CODE_BLOCK_RE.findall(md_text):
         lang_low = lang.strip().lower()
@@ -37,22 +53,25 @@ def _extract_files_from_markdown(md_text: str) -> dict[str, str]:
         if not code:
             continue
 
-        # Tìm tên file trong 3 dòng đầu của code block (ví dụ: # verifier.py hoặc """kinematics_auth.py""")
         head_lines = "\n".join(code.splitlines()[:4])
         fname_match = FILENAME_RE.search(head_lines)
 
-        if lang_low in ("html", "htm") or "<!doctype html>" in code[:80].lower():
+        ext = LANG_EXT_MAP.get(lang_low)
+        if not ext and "<!doctype html>" in code[:80].lower():
+            ext = ".html"
+        if not ext:
+            continue
+
+        if ext == ".html":
             filename = fname_match.group(1) if fname_match and fname_match.group(1).endswith(".html") else "index.html"
-            files[filename] = code
-        elif lang_low in ("python", "py"):
-            if fname_match and fname_match.group(1).endswith(".py"):
-                filename = fname_match.group(1)
-            else:
-                filename = f"solution_{py_counter}.py"
-                py_counter += 1
-            files[filename] = code
-        elif lang_low in ("javascript", "js", "mjs") and fname_match:
-            files[fname_match.group(1)] = code
+        elif fname_match and fname_match.group(1).endswith(ext):
+            filename = fname_match.group(1)
+        else:
+            counters[ext] = counters.get(ext, 0) + 1
+            idx = counters[ext]
+            filename = f"solution{'' if idx == 1 else f'_{idx}'}{ext}"
+
+        files[filename] = code
 
     return files
 
