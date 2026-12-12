@@ -172,6 +172,11 @@ def main() -> None:
         help="Điểm tối thiểu để --solve-all / --overnight giải (mặc định 7.0).",
     )
     parser.add_argument(
+        "--radar-only",
+        action="store_true",
+        help="Chế độ Radar lấy bài tập hàng ngày: chỉ quét, lọc kèo mới chưa làm, chấm điểm và gửi Top 5 về Telegram (không tự giải/không tự mở PR).",
+    )
+    parser.add_argument(
         "--overnight",
         action="store_true",
         help="Chế độ chạy ban đêm tiết kiệm token: Quét -> Chấm điểm -> Tự giải tối đa --max-solve kèo ngon nhất -> Gửi file về Telegram.",
@@ -318,6 +323,24 @@ def main() -> None:
     save_last_scan(scored)
     report_path = write_report(scored, ai_scored=True, top_n=top_n)
     print(f"3. Hoàn tất! Xem Top {top_n} kèo ngon nhất tại: {report_path}")
+
+    # Chế độ Radar lấy bài tập hàng ngày (--radar-only): chỉ lọc kèo mới chưa làm & gửi Telegram khi có thay đổi
+    if args.radar_only:
+        solved_ids = load_solved_ids()
+        blocked = {r.strip().lower() for r in profile.get("auto_pr", {}).get("blocked_repos", [])}
+        fresh = [
+            b for b in scored
+            if str(b.get("id", "")) not in solved_ids
+            and (b.get("repo_or_sponsor") or "").strip().lower() not in blocked
+        ]
+        top_ids = {str(b.get("id", "")) for b in fresh[:top_n]}
+        prev_top_ids = load_json_set(LAST_NOTIFIED_FILE)
+        if fresh and top_ids != prev_top_ids:
+            send_telegram_report(fresh, top_n=top_n)
+            save_json_set(LAST_NOTIFIED_FILE, top_ids)
+        else:
+            print("   [Radar] Chưa có bài tập mới nào khác lần trước -> không spam Telegram.")
+        return
 
     # Chế độ 24/7 (--overnight): chỉ báo Telegram khi có kèo mới & chỉ giải tối đa max_solve kèo MỚI
     if args.overnight:

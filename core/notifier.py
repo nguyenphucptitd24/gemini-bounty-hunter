@@ -34,7 +34,7 @@ def send_telegram_report(items: list[dict[str, Any]], top_n: int = 5) -> bool:
                 f"📝 {summary}\n"
                 f"🔗 {url}\n"
             )
-        lines.append("👉 Mở VS Code chạy <code>python main.py --solve 1</code> (hoặc nhắn Antigravity: Giải kèo #1)!")
+        lines.append("👉 Copy 1 link bài tập bạn thích dán vào Antigravity: <i>\"Giải & chạy test thật kèo này giúp mình\"</i>!")
         text = "\n".join(lines)[:4000]
 
     api_url = f"https://api.telegram.org/bot{token}/sendMessage"

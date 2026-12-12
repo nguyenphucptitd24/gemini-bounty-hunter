@@ -27,14 +27,14 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 24/7 Radar + Auto-Solve Top 1 New Bounty (Token-Capped)
+      - name: Run Daily Bounty Task Radar (Notify Telegram Only)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_PAT: ${{ secrets.GH_PAT }}
-        run: python main.py --overnight --max-solve 2 --min-score 3.0
+        run: python main.py --radar-only
 
       - name: Save state to prevent duplicate solving & Telegram spam
         run: |

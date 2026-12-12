@@ -30,8 +30,8 @@ guardrails:
 
 # Chế độ tự động mở Pull Request (Loại 1 — Miễn phí 100%, chỉ áp dụng cho repo AI-Agent cho phép)
 auto_pr:
-  enabled: true
-  auto_submit_any_paid_github: true  # Tự mở PR ở mọi repo GitHub có thưởng thật (SOL/USDC/USD/$) và không cấm AI
+  enabled: false                     # Đã chuyển sang chế độ Radar lấy bài tập hàng ngày (giải kỹ qua Antigravity)
+  auto_submit_any_paid_github: false
   min_judge_score: 8.5               # Tự nộp khi Giám khảo chấm >= 8.5/10 & pass kiểm tra cú pháp
   github_username: "nguyenphucptitd24"
   handle: "phucnh2006"
