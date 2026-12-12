@@ -90,7 +90,7 @@ class LLMRouter:
             config_kwargs["response_mime_type"] = "application/json"
 
         last_exc: Exception | None = None
-        for attempt, delay in enumerate((3, 6, 10), start=1):
+        for attempt, delay in enumerate((5, 12, 25, 0), start=1):
             try:
                 response = client.models.generate_content(
                     model=model,
@@ -101,8 +101,8 @@ class LLMRouter:
             except Exception as exc:
                 last_exc = exc
                 err_str = str(exc)
-                if ("503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str) and attempt < 3:
-                    print(f"   [Gemini] Server đang bận (lần {attempt}/3) -> tự thử lại sau {delay}s...")
+                if ("503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str) and delay > 0:
+                    print(f"   [Gemini] Server đang bận (lần {attempt}/4) -> tự thử lại sau {delay}s...")
                     time.sleep(delay)
                     continue
                 raise

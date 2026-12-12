@@ -33,6 +33,21 @@ SOLVED_IDS_FILE = ROOT / "state" / "solved_ids.json"
 LAST_NOTIFIED_FILE = ROOT / "state" / "last_top_ids.json"
 EVAL_HISTORY_FILE = ROOT / "state" / "eval_history.jsonl"
 EVALUATOR_WEIGHTS_FILE = ROOT / "state" / "evaluator_weights.json"
+RETRY_COUNTS_FILE = ROOT / "state" / "retry_counts.json"
+
+
+def load_retry_counts() -> dict[str, int]:
+    if not RETRY_COUNTS_FILE.exists():
+        return {}
+    try:
+        return json.loads(RETRY_COUNTS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_retry_counts(counts: dict[str, int]) -> None:
+    RETRY_COUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    RETRY_COUNTS_FILE.write_text(json.dumps(counts, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def append_eval_history(entry: dict[str, Any]) -> None:
@@ -343,11 +358,22 @@ def main() -> None:
                     sandbox_root=SANDBOX_DIR,
                     max_edit_rounds=1,
                 )
-                solved_ids.add(str(bounty.get("id", "")))
-                save_solved_ids(solved_ids)
-
-                # Thử tự động mở PR nếu là kèo GitHub thuộc whitelist & đạt >= 9/10 + sạch cú pháp
+                # Thử tự động mở PR trước, sau đó mới quyết định khóa ID hay cho tự thử lại
                 pr_url = try_auto_submit_pr(bounty, work_dir, profile)
+                bid = str(bounty.get("id", ""))
+                retries = load_retry_counts()
+                if pr_url or bounty.get("source") != "GitHub":
+                    solved_ids.add(bid)
+                    save_solved_ids(solved_ids)
+                else:
+                    # Nếu kèo GitHub chưa mở được PR -> tự cho phép thử lại tối đa 2 lần rồi mới khóa
+                    retries[bid] = int(retries.get(bid, 0)) + 1
+                    save_retry_counts(retries)
+                    if retries[bid] >= 2:
+                        solved_ids.add(bid)
+                        save_solved_ids(solved_ids)
+                    else:
+                        print(f"   [Auto-Retry] Chưa mở được PR lần 1 -> tự động giữ lại để thử lại ở chu kỳ sau!")
 
                 # Ghi lịch sử kết quả để làm dữ liệu cho AI Evaluator ở bước tiếp theo
                 judge_files = sorted(work_dir.glob("judge_round_*.json"))
