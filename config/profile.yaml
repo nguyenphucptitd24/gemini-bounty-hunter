@@ -31,7 +31,8 @@ guardrails:
 # Chế độ tự động mở Pull Request (Loại 1 — Miễn phí 100%, chỉ áp dụng cho repo AI-Agent cho phép)
 auto_pr:
   enabled: true
-  min_judge_score: 8.5           # Tự nộp khi Giám khảo chấm >= 8.5/10 & pass kiểm tra cú pháp
+  auto_submit_any_paid_github: true  # Tự mở PR ở mọi repo GitHub có thưởng thật (SOL/USDC/USD/$) và không cấm AI
+  min_judge_score: 8.5               # Tự nộp khi Giám khảo chấm >= 8.5/10 & pass kiểm tra cú pháp
   github_username: "nguyenphucptitd24"
   handle: "phucnh2006"
   solana_address: "HvyA5bpTRVktGRAdQv2ZSKP3JbvqJEMuWF1SvWQhNySG"
@@ -39,3 +40,5 @@ auto_pr:
     - "incidere/solana-agent-bounties"
     - "siccfo/sic-escrow"
     - "Scottcjn/rustchain-bounties"
+  blocked_repos:
+    - "ikalus1988/misakanet"

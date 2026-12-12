@@ -6,10 +6,24 @@ import base64
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import requests
+
+PAID_REWARD_RE = re.compile(
+    r"(\$\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:USD|USDC|USDT|SOL|ETH))",
+    re.IGNORECASE,
+)
+NO_AI_PHRASES = (
+    "no ai",
+    "do not use ai",
+    "ai-generated pr",
+    "ai generated pr",
+    "no llm",
+    "ban ai",
+)
 
 CODE_BLOCK_RE = re.compile(r"```([a-zA-Z0-9_-]*)\r?\n(.*?)\r?\n```", re.DOTALL)
 FILENAME_RE = re.compile(r"([a-zA-Z0-9_.-]+\.(?:py|html|js|ts|mjs|rs|go|json|jsonl))")
@@ -107,10 +121,28 @@ def try_auto_submit_pr(
         return None
 
     repo_full = (bounty.get("repo_or_sponsor") or "").strip()
+    repo_low = repo_full.lower()
     allowed = [r.strip().lower() for r in cfg.get("allowed_repos", [])]
-    if repo_full.lower() not in allowed:
-        print(f"   [Auto-PR] Repo '{repo_full}' không nằm trong whitelist -> bỏ qua tự nộp.")
+    blocked = [r.strip().lower() for r in cfg.get("blocked_repos", [])]
+
+    if repo_low in blocked:
+        print(f"   [Auto-PR] Repo '{repo_full}' nằm trong danh sách chặn -> bỏ qua.")
         return None
+
+    desc_low = (bounty.get("description") or "").lower()
+    if any(phrase in desc_low for phrase in NO_AI_PHRASES):
+        print(f"   [Auto-PR] Đề bài trên '{repo_full}' có dấu hiệu cấm AI -> bỏ qua để bảo vệ nick.")
+        return None
+
+    allow_any_paid = bool(cfg.get("auto_submit_any_paid_github", False))
+    reward_str = f"{bounty.get('reward', '')} {bounty.get('title', '')}"
+    has_paid_reward = bool(PAID_REWARD_RE.search(reward_str))
+
+    if repo_low not in allowed:
+        if not (allow_any_paid and has_paid_reward):
+            print(f"   [Auto-PR] Repo '{repo_full}' không nằm trong whitelist và không rõ thưởng tiền thật -> bỏ qua.")
+            return None
+        print(f"   [Auto-PR] Phát hiện kèo có thưởng thật ({bounty.get('reward')}) trên '{repo_full}' -> kích hoạt tự mở PR!")
 
     min_score = float(cfg.get("min_judge_score", 9.0))
     judge_score = _get_latest_judge_score(work_dir)
@@ -148,20 +180,32 @@ def try_auto_submit_pr(
     }
 
     try:
-        # 1. Lấy SHA nhánh main của fork (giả định đã fork sẵn hoặc tự fork)
+        # 1. Lấy nhánh mặc định của repo gốc & tự Fork nếu chưa có
+        repo_meta = requests.get(f"https://api.github.com/repos/{owner}/{repo}", headers=headers, timeout=15)
+        repo_meta.raise_for_status()
+        default_branch = repo_meta.json().get("default_branch", "main")
+
         ref_resp = requests.get(
-            f"https://api.github.com/repos/{gh_user}/{repo}/git/ref/heads/main",
+            f"https://api.github.com/repos/{gh_user}/{repo}/git/ref/heads/{default_branch}",
             headers=headers,
             timeout=15,
         )
         if ref_resp.status_code == 404:
+            print(f"   [Auto-PR] Chưa có fork của {owner}/{repo} -> đang tự Fork và chờ 5s...")
             requests.post(
                 f"https://api.github.com/repos/{owner}/{repo}/forks",
                 headers=headers,
                 timeout=15,
-            )
-            print("   [Auto-PR] Vừa tạo fork mới, chờ chu kỳ sau để mở PR.")
-            return None
+            ).raise_for_status()
+            for _ in range(5):
+                time.sleep(3)
+                ref_resp = requests.get(
+                    f"https://api.github.com/repos/{gh_user}/{repo}/git/ref/heads/{default_branch}",
+                    headers=headers,
+                    timeout=15,
+                )
+                if ref_resp.status_code == 200:
+                    break
         ref_resp.raise_for_status()
         base_sha = ref_resp.json()["object"]["sha"]
 
@@ -209,7 +253,7 @@ def try_auto_submit_pr(
                 "title": pr_title,
                 "body": pr_body,
                 "head": f"{gh_user}:{branch}",
-                "base": "main",
+                "base": default_branch,
             },
             timeout=15,
         )
