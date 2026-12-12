@@ -87,6 +87,10 @@ def _extract_files_from_markdown(md_text: str) -> dict[str, str]:
 
         files[filename] = code
 
+    # Nếu không có block code (kèo audit / review / docs / research) nhưng bài đủ dài -> đóng gói REPORT.md
+    if not files and len(md_text.strip()) >= 400:
+        files["REPORT.md"] = md_text.strip()
+
     return files
 
 
