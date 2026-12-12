@@ -324,7 +324,7 @@ def main() -> None:
     report_path = write_report(scored, ai_scored=True, top_n=top_n)
     print(f"3. Hoàn tất! Xem Top {top_n} kèo ngon nhất tại: {report_path}")
 
-    # Chế độ Radar lấy bài tập hàng ngày (--radar-only): chỉ lọc kèo mới chưa làm & gửi Telegram khi có thay đổi
+    # Chế độ Radar lấy bài tập mỗi 12 tiếng (--radar-only): lọc kèo mới chưa làm & gửi đủ Top 5 về Telegram
     if args.radar_only:
         solved_ids = load_solved_ids()
         blocked = {r.strip().lower() for r in profile.get("auto_pr", {}).get("blocked_repos", [])}
@@ -333,13 +333,8 @@ def main() -> None:
             if str(b.get("id", "")) not in solved_ids
             and (b.get("repo_or_sponsor") or "").strip().lower() not in blocked
         ]
-        top_ids = {str(b.get("id", "")) for b in fresh[:top_n]}
-        prev_top_ids = load_json_set(LAST_NOTIFIED_FILE)
-        if fresh and top_ids != prev_top_ids:
-            send_telegram_report(fresh, top_n=top_n)
-            save_json_set(LAST_NOTIFIED_FILE, top_ids)
-        else:
-            print("   [Radar] Chưa có bài tập mới nào khác lần trước -> không spam Telegram.")
+        send_telegram_report(fresh, top_n=top_n)
+        save_json_set(LAST_NOTIFIED_FILE, {str(b.get("id", "")) for b in fresh[:top_n]})
         return
 
     # Chế độ 24/7 (--overnight): chỉ báo Telegram khi có kèo mới & chỉ giải tối đa max_solve kèo MỚI
