@@ -17,6 +17,7 @@ from core.llm_router import LLMRouter
 from core.notifier import send_telegram_file, send_telegram_report
 from scanners.github_scanner import fetch_github_bounties
 from scanners.superteam_scanner import fetch_superteam_bounties
+from worker.auto_pr import try_auto_submit_pr
 from worker.pipeline import run_three_model_pipeline
 
 ROOT = Path(__file__).resolve().parent
@@ -290,13 +291,24 @@ def main() -> None:
                 )
                 solved_ids.add(str(bounty.get("id", "")))
                 save_solved_ids(solved_ids)
-                caption = (
-                    f"🌙 Đã tự giải xong lúc bạn ngủ!\n"
-                    f"📌 {bounty.get('title')}\n"
-                    f"💰 {bounty.get('reward')}\n"
-                    f"🔗 {bounty.get('url')}\n"
-                    f"👉 Xem file đính kèm, kiểm tra 30 giây rồi nộp!"
-                )
+
+                # Thử tự động mở PR nếu là kèo GitHub thuộc whitelist & đạt >= 9/10 + sạch cú pháp
+                pr_url = try_auto_submit_pr(bounty, work_dir, profile)
+                if pr_url:
+                    caption = (
+                        f"🚀 ĐÃ TỰ GIẢI, TỰ DUYỆT & TỰ NỘP PR THÀNH CÔNG!\n"
+                        f"📌 {bounty.get('title')}\n"
+                        f"🔗 Link PR của bạn: {pr_url}\n"
+                        f"💰 Ví nhận thưởng: {profile.get('auto_pr', {}).get('solana_address', '')}"
+                    )
+                else:
+                    caption = (
+                        f"🌙 Đã tự giải xong!\n"
+                        f"📌 {bounty.get('title')}\n"
+                        f"💰 {bounty.get('reward')}\n"
+                        f"🔗 {bounty.get('url')}\n"
+                        f"👉 Xem file đính kèm, kiểm tra 30 giây rồi nộp!"
+                    )
                 send_telegram_file(str(work_dir / "FINAL_SUBMISSION.md"), caption=caption)
                 send_telegram_file(str(work_dir / "REVIEW_SUMMARY_VI.md"), caption="📋 Tóm tắt điểm Giám khảo (tiếng Việt)")
             except Exception as exc:

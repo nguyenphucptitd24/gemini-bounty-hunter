@@ -1,0 +1,203 @@
+"""Tự động mở Pull Request trên GitHub cho các kèo AI-Agent đạt chuẩn (miễn phí 100%, qua GitHub REST API)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import requests
+
+CODE_BLOCK_RE = re.compile(r"```([a-zA-Z0-9_-]*)\r?\n(.*?)\r?\n```", re.DOTALL)
+FILENAME_RE = re.compile(r"([a-zA-Z0-9_.-]+\.(?:py|html|js|ts|mjs|json|jsonl))")
+
+
+def _get_latest_judge_score(work_dir: Path) -> float:
+    judge_files = sorted(work_dir.glob("judge_round_*.json"))
+    if not judge_files:
+        return 0.0
+    try:
+        data = json.loads(judge_files[-1].read_text(encoding="utf-8"))
+        return float(data.get("score", 0.0))
+    except Exception:
+        return 0.0
+
+
+def _extract_files_from_markdown(md_text: str) -> dict[str, str]:
+    """Tách các file code (.py, .html, .js...) từ FINAL_SUBMISSION.md."""
+    files: dict[str, str] = {}
+    py_counter = 1
+
+    for lang, body in CODE_BLOCK_RE.findall(md_text):
+        lang_low = lang.strip().lower()
+        code = body.strip()
+        if not code:
+            continue
+
+        # Tìm tên file trong 3 dòng đầu của code block (ví dụ: # verifier.py hoặc """kinematics_auth.py""")
+        head_lines = "\n".join(code.splitlines()[:4])
+        fname_match = FILENAME_RE.search(head_lines)
+
+        if lang_low in ("html", "htm") or "<!doctype html>" in code[:80].lower():
+            filename = fname_match.group(1) if fname_match and fname_match.group(1).endswith(".html") else "index.html"
+            files[filename] = code
+        elif lang_low in ("python", "py"):
+            if fname_match and fname_match.group(1).endswith(".py"):
+                filename = fname_match.group(1)
+            else:
+                filename = f"solution_{py_counter}.py"
+                py_counter += 1
+            files[filename] = code
+        elif lang_low in ("javascript", "js", "mjs") and fname_match:
+            files[fname_match.group(1)] = code
+
+    return files
+
+
+def _validate_extracted_files(files: dict[str, str]) -> tuple[bool, str]:
+    if not files:
+        return False, "Không tách được file code hợp lệ nào từ FINAL_SUBMISSION.md."
+
+    for fname, content in files.items():
+        if fname.endswith(".py"):
+            try:
+                compile(content, fname, "exec")
+            except SyntaxError as exc:
+                return False, f"File {fname} bị lỗi cú pháp Python: {exc}"
+        elif fname.endswith(".html"):
+            if "</html>" not in content.lower():
+                return False, f"File {fname} không hoàn chỉnh (thiếu </html>)."
+
+    return True, "OK"
+
+
+def try_auto_submit_pr(
+    bounty: dict[str, Any],
+    work_dir: Path,
+    profile: dict[str, Any],
+) -> str | None:
+    """Kiểm tra đủ 3 chốt chặn an toàn và tự mở PR trên GitHub. Trả về link PR nếu thành công."""
+    cfg = profile.get("auto_pr", {})
+    if not cfg.get("enabled", False):
+        return None
+
+    if bounty.get("source") != "GitHub":
+        return None
+
+    repo_full = (bounty.get("repo_or_sponsor") or "").strip()
+    allowed = [r.strip().lower() for r in cfg.get("allowed_repos", [])]
+    if repo_full.lower() not in allowed:
+        print(f"   [Auto-PR] Repo '{repo_full}' không nằm trong whitelist -> bỏ qua tự nộp.")
+        return None
+
+    min_score = float(cfg.get("min_judge_score", 9.0))
+    judge_score = _get_latest_judge_score(work_dir)
+    if judge_score < min_score:
+        print(f"   [Auto-PR] Điểm Giám khảo {judge_score}/10 < {min_score}/10 -> không tự nộp, gửi Telegram để bạn duyệt.")
+        return None
+
+    pat = os.getenv("GH_PAT", "").strip()
+    if not pat or pat == "your_github_pat_here":
+        print("   [Auto-PR] Chưa có GH_PAT trong .env / Secrets -> bỏ qua bước tự mở PR.")
+        return None
+
+    final_md = (work_dir / "FINAL_SUBMISSION.md").read_text(encoding="utf-8")
+    files = _extract_files_from_markdown(final_md)
+    ok, msg = _validate_extracted_files(files)
+    if not ok:
+        print(f"   [Auto-PR] Chặn nộp để bảo vệ chất lượng: {msg}")
+        return None
+
+    issue_match = re.search(r"/issues/(\d+)", bounty.get("url", ""))
+    issue_num = issue_match.group(1) if issue_match else "auto"
+    owner, repo = repo_full.split("/", 1)
+    gh_user = cfg.get("github_username", "").strip()
+    handle = cfg.get("handle", gh_user or "agent").strip()
+    solana_addr = cfg.get("solana_address", "").strip()
+
+    if not gh_user or not solana_addr:
+        print("   [Auto-PR] Thiếu github_username hoặc solana_address trong config/profile.yaml.")
+        return None
+
+    headers = {
+        "Authorization": f"Bearer {pat}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "Gemini-Bounty-Hunter-AutoPR/1.0",
+    }
+
+    try:
+        # 1. Lấy SHA nhánh main của fork (giả định đã fork sẵn hoặc tự fork)
+        ref_resp = requests.get(
+            f"https://api.github.com/repos/{gh_user}/{repo}/git/ref/heads/main",
+            headers=headers,
+            timeout=15,
+        )
+        if ref_resp.status_code == 404:
+            requests.post(
+                f"https://api.github.com/repos/{owner}/{repo}/forks",
+                headers=headers,
+                timeout=15,
+            )
+            print("   [Auto-PR] Vừa tạo fork mới, chờ chu kỳ sau để mở PR.")
+            return None
+        ref_resp.raise_for_status()
+        base_sha = ref_resp.json()["object"]["sha"]
+
+        # 2. Tạo nhánh mới riêng cho issue này
+        branch = f"auto-issue-{issue_num}-{handle}"
+        create_ref = requests.post(
+            f"https://api.github.com/repos/{gh_user}/{repo}/git/refs",
+            headers=headers,
+            json={"ref": f"refs/heads/{branch}", "sha": base_sha},
+            timeout=15,
+        )
+        if create_ref.status_code not in (200, 201, 422):
+            create_ref.raise_for_status()
+
+        # 3. Đẩy từng file code đã kiểm tra cú pháp lên nhánh mới
+        folder = f"submissions/issue-{issue_num}-{handle}"
+        for fname, content in files.items():
+            path_in_repo = f"{folder}/{fname}"
+            put_url = f"https://api.github.com/repos/{gh_user}/{repo}/contents/{path_in_repo}"
+            existing = requests.get(put_url, headers=headers, params={"ref": branch}, timeout=15)
+            payload: dict[str, Any] = {
+                "message": f"Add {fname} for issue #{issue_num}",
+                "content": base64.b64encode(content.encode("utf-8")).decode("ascii"),
+                "branch": branch,
+            }
+            if existing.status_code == 200:
+                payload["sha"] = existing.json().get("sha")
+            r_put = requests.put(put_url, headers=headers, json=payload, timeout=15)
+            r_put.raise_for_status()
+
+        # 4. Mở Pull Request về repo gốc
+        pr_title = f"Closes #{issue_num}: {bounty.get('title', 'Automated Bounty Submission')[:110]}"
+        file_list_md = "\n".join(f"- `{folder}/{fn}`" for fn in files)
+        pr_body = (
+            f"Closes #{issue_num}\n\n"
+            f"Autonomous submission verified by 3-stage pipeline (Judge score: **{judge_score}/10**, Python/HTML syntax validated).\n\n"
+            f"### Submitted Files\n{file_list_md}\n\n"
+            f"**Solana Mainnet Payout Address:** `{solana_addr}`\n"
+            f"**Handle:** `{handle}`\n"
+        )
+        r_pr = requests.post(
+            f"https://api.github.com/repos/{owner}/{repo}/pulls",
+            headers=headers,
+            json={
+                "title": pr_title,
+                "body": pr_body,
+                "head": f"{gh_user}:{branch}",
+                "base": "main",
+            },
+            timeout=15,
+        )
+        r_pr.raise_for_status()
+        pr_url = r_pr.json().get("html_url", "")
+        print(f"   [Auto-PR] THÀNH CÔNG! Đã tự động mở PR: {pr_url}")
+        return pr_url
+    except Exception as exc:
+        print(f"   [Auto-PR] Lỗi khi mở PR tự động: {exc}")
+        return None

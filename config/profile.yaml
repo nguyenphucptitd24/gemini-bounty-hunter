@@ -25,5 +25,15 @@ filters:
 guardrails:
   max_cost_per_bounty_usd: 0.50  # Trần chi phí API cứng cho mỗi bounty
   max_edit_rounds: 2             # Giới hạn tối đa 2 vòng lặp Tạo -> Sửa -> Duyệt
-  require_human_approval: true   # Bắt buộc bạn duyệt trước khi nộp
+  require_human_approval: true   # Bắt buộc bạn duyệt trước khi nộp (trừ repo trong auto_pr.allowed_repos)
   disclose_ai_if_required: true  # Tuân thủ quy định khai báo AI của dự án
+
+# Chế độ tự động mở Pull Request (Loại 1 — Miễn phí 100%, chỉ áp dụng cho repo AI-Agent cho phép)
+auto_pr:
+  enabled: true
+  min_judge_score: 9.0           # Chỉ tự nộp khi Giám khảo chấm >= 9/10 & pass kiểm tra cú pháp
+  github_username: "nguyenphucptitd24"
+  handle: "phucnh2006"
+  solana_address: "HvyA5bpTRVktGRAdQv2ZSKP3JbvqJEMuWF1SvWQhNySG"
+  allowed_repos:
+    - "incidere/solana-agent-bounties"
