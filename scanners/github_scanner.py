@@ -39,9 +39,13 @@ def fetch_repo_bounties(repo_full: str, limit: int = 15, max_comments: int = 25)
         print(f"[GitHub Repo Scanner] Lỗi quét {repo_full}: {exc}")
         return []
 
+    owner_low = repo_full.split("/", 1)[0].strip().lower()
     results: list[dict[str, Any]] = []
     for item in items:
         if "pull_request" in item:
+            continue
+        author_low = ((item.get("user") or {}).get("login") or "").strip().lower()
+        if author_low and author_low != owner_low:
             continue
         comments = int(item.get("comments", 0))
         if comments > max_comments:
