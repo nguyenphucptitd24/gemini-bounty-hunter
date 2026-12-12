@@ -19,7 +19,7 @@ user_profile:
 filters:
   min_reward_usd: 15             # Chỉ quan tâm kèo >= $15 (nếu có ghi thưởng)
   max_existing_comments: 15      # Tránh issue đã có quá nhiều người tranh
-  max_bounties_to_score: 15      # Giới hạn số kèo đưa cho AI chấm mỗi lần chạy
+  max_bounties_to_score: 20      # Giới hạn số kèo đưa cho AI chấm mỗi lần chạy
   top_n_report: 5                # Số kèo tốt nhất xuất ra báo cáo hàng ngày
 
 guardrails:
@@ -31,9 +31,11 @@ guardrails:
 # Chế độ tự động mở Pull Request (Loại 1 — Miễn phí 100%, chỉ áp dụng cho repo AI-Agent cho phép)
 auto_pr:
   enabled: true
-  min_judge_score: 9.0           # Chỉ tự nộp khi Giám khảo chấm >= 9/10 & pass kiểm tra cú pháp
+  min_judge_score: 8.5           # Tự nộp khi Giám khảo chấm >= 8.5/10 & pass kiểm tra cú pháp
   github_username: "nguyenphucptitd24"
   handle: "phucnh2006"
   solana_address: "HvyA5bpTRVktGRAdQv2ZSKP3JbvqJEMuWF1SvWQhNySG"
   allowed_repos:
     - "incidere/solana-agent-bounties"
+    - "siccfo/sic-escrow"
+    - "Scottcjn/rustchain-bounties"

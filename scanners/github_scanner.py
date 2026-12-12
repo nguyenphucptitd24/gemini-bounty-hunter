@@ -73,7 +73,7 @@ def fetch_github_bounties(limit: int = 10, max_comments: int = 15) -> list[dict[
     """Lấy danh sách issue GitHub có nhãn bounty đang mở (dùng GitHub Search API miễn phí)."""
     url = "https://api.github.com/search/issues"
     params = {
-        "q": 'label:bounty state:open is:issue',
+        "q": 'label:bounty state:open is:issue (SOL OR USDC OR USD) -repo:Ikalus1988/MisakaNet',
         "sort": "updated",
         "order": "desc",
         "per_page": min(limit * 2, 30),
