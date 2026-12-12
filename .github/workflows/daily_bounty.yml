@@ -2,8 +2,11 @@ name: Daily Gemini Bounty Hunter
 
 on:
   schedule:
-    # Chạy tự động 24/24 mỗi 2 tiếng một lần ở phút 17 (tránh phút 00 bị GitHub bỏ qua)
-    - cron: "17 */2 * * *"
+    # T2, T3, T4, T5, T7, CN: chạy ~23 phút/lần (phút :05, :28, :51)
+    - cron: "5,28,51 * * * 0-4,6"
+    # Thứ 6: chỉ chạy sáng 07:00-11:59 VN (00-04 UTC), nghỉ hẳn từ 12:00 trưa T6 -> 07:00 sáng T7
+    # Tổng ~1.930 phút/tháng -> nằm gọn dưới trần 2.000 phút miễn phí của GitHub!
+    - cron: "5,28,51 0-4 * * 5"
   workflow_dispatch:
 
 permissions:
