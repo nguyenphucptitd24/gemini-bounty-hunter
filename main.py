@@ -23,23 +23,32 @@ ROOT = Path(__file__).resolve().parent
 LAST_SCAN_FILE = ROOT / "outputs" / "last_scan.json"
 SANDBOX_DIR = ROOT / "sandbox"
 SOLVED_IDS_FILE = ROOT / "state" / "solved_ids.json"
+LAST_NOTIFIED_FILE = ROOT / "state" / "last_top_ids.json"
 
 
-def load_solved_ids() -> set[str]:
-    if not SOLVED_IDS_FILE.exists():
+def load_json_set(path: Path) -> set[str]:
+    if not path.exists():
         return set()
     try:
-        return set(json.loads(SOLVED_IDS_FILE.read_text(encoding="utf-8")))
+        return set(json.loads(path.read_text(encoding="utf-8")))
     except Exception:
         return set()
 
 
-def save_solved_ids(solved_ids: set[str]) -> None:
-    SOLVED_IDS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SOLVED_IDS_FILE.write_text(
-        json.dumps(sorted(solved_ids), ensure_ascii=False, indent=2),
+def save_json_set(path: Path, data: set[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(sorted(data), ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+
+
+def load_solved_ids() -> set[str]:
+    return load_json_set(SOLVED_IDS_FILE)
+
+
+def save_solved_ids(solved_ids: set[str]) -> None:
+    save_json_set(SOLVED_IDS_FILE, solved_ids)
 
 
 def load_profile() -> dict[str, Any]:
@@ -249,10 +258,17 @@ def main() -> None:
     save_last_scan(scored)
     report_path = write_report(scored, ai_scored=True, top_n=top_n)
     print(f"3. Hoàn tất! Xem Top {top_n} kèo ngon nhất tại: {report_path}")
-    send_telegram_report(scored, top_n=top_n)
 
-    # Chế độ ban đêm (--overnight): tự giải tối đa max_solve kèo MỚI có đề đầy đủ (1 vòng sửa để tiết kiệm token)
+    # Chế độ 24/7 (--overnight): chỉ báo Telegram khi có kèo mới & chỉ giải tối đa max_solve kèo MỚI
     if args.overnight:
+        top_ids = {str(b.get("id", "")) for b in scored[:top_n]}
+        prev_top_ids = load_json_set(LAST_NOTIFIED_FILE)
+        if top_ids != prev_top_ids:
+            send_telegram_report(scored, top_n=top_n)
+            save_json_set(LAST_NOTIFIED_FILE, top_ids)
+        else:
+            print("   [24/7] Top 5 không đổi so với lần trước -> không spam Telegram.")
+
         solved_ids = load_solved_ids()
         candidates = [
             b for b in scored
@@ -288,6 +304,7 @@ def main() -> None:
         prune_sandbox(keep_latest=5)
         return
 
+    send_telegram_report(scored, top_n=top_n)
     print("   -> Để giải tự động kèo số 1 bằng 3 Model, chạy: python main.py --solve 1")
 
 
