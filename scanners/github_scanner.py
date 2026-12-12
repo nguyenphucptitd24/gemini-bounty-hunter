@@ -69,58 +69,76 @@ def fetch_repo_bounties(repo_full: str, limit: int = 15, max_comments: int = 25)
     return results
 
 
-def fetch_github_bounties(limit: int = 10, max_comments: int = 15) -> list[dict[str, Any]]:
-    """Lấy danh sách issue GitHub có nhãn bounty đang mở (dùng GitHub Search API miễn phí)."""
+def fetch_github_bounties(limit: int = 12, max_comments: int = 15) -> list[dict[str, Any]]:
+    """Quét đa nguồn trên GitHub: label:bounty, Opire /reward, label:paid/reward có thưởng SOL/USDC/USD."""
     url = "https://api.github.com/search/issues"
-    params = {
-        "q": 'label:bounty state:open is:issue (SOL OR USDC OR USD) -repo:Ikalus1988/MisakaNet',
-        "sort": "updated",
-        "order": "desc",
-        "per_page": min(limit * 2, 30),
-    }
+    queries = [
+        'label:bounty state:open is:issue (SOL OR USDC OR USD) -repo:Ikalus1988/MisakaNet',
+        '"/reward" state:open is:issue (USD OR USDC OR "$") -repo:Ikalus1988/MisakaNet',
+        'label:paid state:open is:issue (USD OR USDC OR SOL OR "$") -repo:Ikalus1988/MisakaNet',
+        'label:reward state:open is:issue (USD OR USDC OR SOL OR "$") -repo:Ikalus1988/MisakaNet',
+    ]
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "Gemini-Bounty-Hunter/0.1",
     }
-    token = os.getenv("GITHUB_TOKEN", "").strip()
+    token = (os.getenv("GH_PAT") or os.getenv("GITHUB_TOKEN") or "").strip()
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    try:
-        resp = requests.get(url, params=params, headers=headers, timeout=15)
-        resp.raise_for_status()
-        items = resp.json().get("items", [])
-    except Exception as exc:
-        print(f"[GitHub Scanner] Cảnh báo không thể lấy dữ liệu: {exc}")
-        return []
-
     results: list[dict[str, Any]] = []
-    for item in items:
-        comments = int(item.get("comments", 0))
-        if comments > max_comments:
+    seen_ids: set[str] = set()
+    per_query = max(4, limit // len(queries) + 2)
+
+    for q in queries:
+        params = {
+            "q": q,
+            "sort": "updated",
+            "order": "desc",
+            "per_page": min(per_query * 2, 15),
+        }
+        try:
+            resp = requests.get(url, params=params, headers=headers, timeout=15)
+            resp.raise_for_status()
+            items = resp.json().get("items", [])
+        except Exception as exc:
+            print(f"[GitHub Scanner] Cảnh báo query '{q[:35]}...': {exc}")
             continue
 
-        title = item.get("title", "").strip()
-        body = (item.get("body") or "").strip()
-        repo_url = item.get("repository_url", "")
-        repo_name = "/".join(repo_url.split("/")[-2:]) if repo_url else "unknown"
-        labels = [lb.get("name", "") for lb in item.get("labels", [])]
-        reward_hint = _extract_reward(f"{title} {' '.join(labels)} {body[:400]}")
+        added_here = 0
+        for item in items:
+            bid = f"gh-{item.get('id')}"
+            if bid in seen_ids:
+                continue
+            comments = int(item.get("comments", 0))
+            if comments > max_comments:
+                continue
 
-        results.append(
-            {
-                "source": "GitHub",
-                "id": f"gh-{item.get('id')}",
-                "title": title,
-                "repo_or_sponsor": repo_name,
-                "url": item.get("html_url", ""),
-                "reward": reward_hint,
-                "comments_or_submissions": comments,
-                "labels": labels,
-                "updated_at": item.get("updated_at", ""),
-                "description": body,
-            }
-        )
+            title = (item.get("title") or "").strip()
+            body = (item.get("body") or "").strip()
+            repo_url = item.get("repository_url", "")
+            repo_name = "/".join(repo_url.split("/")[-2:]) if repo_url else "unknown"
+            labels = [lb.get("name", "") for lb in item.get("labels", [])]
+            reward_hint = _extract_reward(f"{title} {' '.join(labels)} {body[:500]}")
+
+            seen_ids.add(bid)
+            results.append(
+                {
+                    "source": "GitHub",
+                    "id": bid,
+                    "title": title,
+                    "repo_or_sponsor": repo_name,
+                    "url": item.get("html_url", ""),
+                    "reward": reward_hint,
+                    "comments_or_submissions": comments,
+                    "labels": labels,
+                    "updated_at": item.get("updated_at", ""),
+                    "description": body,
+                }
+            )
+            added_here += 1
+            if added_here >= per_query or len(results) >= limit:
+                break
         if len(results) >= limit:
             break
 
